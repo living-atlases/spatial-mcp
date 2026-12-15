@@ -87,7 +87,8 @@ export async function startFakeSpatial(opts: { adminToken?: string; failTask?: s
     }
     if (p === "/fields" || p === "/fields/search") return json(200, [...state.fields.values()]);
     if (p.startsWith("/field/")) return state.fields.has(p.split("/")[2]!) ? json(200, state.fields.get(p.split("/")[2]!)) : json(404, {});
-    if (p.startsWith("/objects/")) return state.fields.has(p.split("/")[2]!) ? json(200, [{ pid: "501", name: "Norte" }, { pid: "502", name: "Centro" }]) : json(200, []);
+    // grids (el…) have no objects
+    if (p.startsWith("/objects/")) return state.fields.has(p.split("/")[2]!) && !p.split("/")[2]!.startsWith("el") ? json(200, [{ pid: "501", name: "Norte" }, { pid: "502", name: "Centro" }]) : json(200, []);
     if (p.startsWith("/object/")) return json(200, { pid: p.split("/")[2], name: "Norte" });
     if (p.startsWith("/shapes/kml/")) return res.writeHead(200, { "Content-Type": "application/vnd.google-earth.kml+xml" }).end("<kml><Placemark/></kml>");
     if (p.startsWith("/intersect/reloadconfig")) {
@@ -169,12 +170,13 @@ export async function startFakeSpatial(opts: { adminToken?: string; failTask?: s
           Object.assign(field, f);
           return redirect("/manageLayers/layers");
         }
-        const fid = `cl${layerId}`;
-        state.fields.set(fid, { id: fid, name: f["name"], spid: layerId, sname: f["sname"], type: "c", enabled: true, namesearch: f["namesearch"] === "on" });
+        const env = state.layers.get(layerId)?.["type"] === "Environmental";
+        const fid = `${env ? "el" : "cl"}${layerId}`;
+        state.fields.set(fid, { id: fid, name: f["name"], spid: layerId, sname: f["sname"], type: env ? "e" : "c", enabled: true, namesearch: f["namesearch"] === "on" });
         addTask("FieldCreation", { fieldId: fid });
         return redirect("/manageLayers/layers");
       }
-      const model = field ? { ...field, has_layer: true } : { id: layerId, name: state.layers.get(layerId)?.["displayname"], type: "c", columns: upload?.columns ?? [], indb: true, namesearch: true, defaultlayer: true, intersect: false };
+      const model = field ? { ...field, has_layer: true } : { id: layerId, name: state.layers.get(layerId)?.["displayname"], type: state.layers.get(layerId)?.["type"] === "Environmental" ? "e" : "c", columns: upload?.columns ?? [], indb: true, namesearch: true, defaultlayer: true, intersect: false };
       if (m[2]) return json(200, { ...model, layer_id: layerId, task: field ? tasksFor(id) : [] });
       const html = page(renderGspForm(fieldGsp, model));
       return res.writeHead(200, { "Content-Type": "text/html" }).end(opts.formHtml ? opts.formHtml("field", html) : html);

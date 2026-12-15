@@ -13,6 +13,7 @@ import { createServer } from "../src/server.ts";
 import { SpatialClient } from "../src/spatial-client.ts";
 import { WebSession } from "../src/web-session.ts";
 import { startFakeSpatial } from "./helpers/fake-spatial.ts";
+import { gridZip } from "./helpers/grid-fixture.ts";
 import { shapefileZip } from "./helpers/shapefile-fixture.ts";
 
 type Fake = Awaited<ReturnType<typeof startFakeSpatial>>;
@@ -142,6 +143,33 @@ test("a failed LayerCreation is reported with a hint, not as success", async () 
   assert.equal(r.json.layerTasks[0].verdict, "failed");
   assert.match(r.json.next, /LayerCreation failed/);
   assert.equal(failing.state.fields.size, 0, "no field is created on a failed layer");
+  await c.close();
+  await failing.close();
+});
+
+test("an environmental (grid) layer: el field, verified without asking it for objects", async () => {
+  const c = await connect({ token: fake.adminToken });
+  const grid = join(dir, "mcp_grid.zip");
+  writeFileSync(grid, gridZip("mcp_grid"));
+  const r = await c.call("spatial_add_layer", { path: grid, name: "mcp_grid", type: "Environmental", environmentalvalueunits: "m", dryRun: false, confirm: true });
+  assert.equal(r.isError, false, r.text);
+  const fieldId = r.json.fieldIds[0];
+  assert.match(fieldId, /^el/);
+  const v = await c.call("spatial_verify_layer", { layerId: r.json.layerId, fieldId });
+  assert.ok(!v.json.checks.some((x: { check: string }) => x.check.startsWith("field has objects")), JSON.stringify(v.json.checks));
+  assert.equal(v.json.ok, true, JSON.stringify(v.json.checks, null, 1));
+  await c.call("spatial_delete", { id: r.json.layerId, kind: "layer", confirm: true });
+  await c.close();
+});
+
+test("a failed field task is reported as failed, not as still running", async () => {
+  const failing = await startFakeSpatial({ failTask: "FieldCreation" });
+  const c = await connect({ token: failing.adminToken, fakeServer: failing });
+  const r = await c.call("spatial_add_layer", { path: zipPath, name: "mcp_poc_ffail", sname: "NAME", dryRun: false, confirm: true });
+  assert.equal(r.isError, false, r.text);
+  assert.equal(r.json.intersectConfigReloaded, false);
+  assert.match(r.json.next, /^FieldCreation failed/);
+  assert.doesNotMatch(r.json.next, /still running/);
   await c.close();
   await failing.close();
 });
