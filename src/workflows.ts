@@ -176,7 +176,9 @@ export class Workflows {
       tasks: waited,
       intersectConfigReloaded: reloaded,
       ...(reloadError ? { intersectConfigReloadError: reloadError } : {}),
-      next: !done
+      next: waited.some((t) => t.verdict === "failed")
+        ? `${waited.filter((t) => t.verdict === "failed").map((t) => t.name).join(", ")} failed: see spatial_task_status for the log, then spatial_verify_layer {layerId: "${layerId}", fieldId: "${fieldIds[0] ?? "?"}"}`
+        : !done
         ? `FieldCreation is still running: poll spatial_task_status, then spatial_reload_intersect_config and spatial_verify_layer`
         : reloadError
           ? `the field exists but the intersect config was not reloaded (${reloadError}); set SPATIAL_API_KEY or restart spatial-service, then spatial_verify_layer {layerId: "${layerId}", fieldId: "${fieldIds[0] ?? "?"}"}`
@@ -213,7 +215,8 @@ export class Workflows {
     if (fieldId) {
       await run("field is listed in /fields", async () => ((await this.client.fields()).some((f) => f.id === fieldId) ? true : false));
       let firstPid: string | undefined;
-      await run("field has objects (/objects/<fid>)", async () => {
+      // Environmental (el…) fields are grids: they have no objects.
+      if (!fieldId.startsWith("el")) await run("field has objects (/objects/<fid>)", async () => {
         const objs = await this.client.objects(fieldId, 5);
         firstPid = objs[0]?.pid;
         return objs.length ? objs.map((o) => o.name) : false;

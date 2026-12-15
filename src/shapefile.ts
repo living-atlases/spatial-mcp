@@ -91,9 +91,8 @@ export function inspectLayerZip(zip: Uint8Array): ZipInspection {
       } else if (Math.abs(Number(nodata)) > 1e30) {
         warnings.push(`${hdr[0]} uses NODATA ${nodata}; a plain value such as -9999 is safer (gdalwarp -dstnodata -9999 -of EHdr …)`);
       }
-      if (!tif.some((n) => n.toLowerCase().startsWith(base.toLowerCase() + "."))) {
-        warnings.push(`no ${base}.tif next to the BIL: spatial-service publishes rasters to GeoServer from a GeoTIFF and converts the BIL with its own gdal if it is missing; adding one (gdal_translate -of GTiff -co COMPRESS=DEFLATE -co TILED=YES ${base}.bil ${base}.tif) avoids depending on the server's gdal`);
-      }
+      // No warning for a missing .tif: spatial-service makes it with gdal_translate, and it needs gdal in its
+      // image anyway (LayerCreation also runs gdalinfo and gdalwarp), so shipping one does not help.
     }
   } else if (tif.length) {
     errors.push(`GeoTIFF is not accepted by the upload; convert it first, e.g. gdal_translate -of EHdr -ot Float32 ${tif[0]} out.bil (and zip out.bil, out.hdr, out.prj)`);

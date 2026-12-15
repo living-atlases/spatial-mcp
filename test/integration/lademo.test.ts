@@ -8,6 +8,8 @@
  * The write test creates a layer named mcp_poc_<timestamp> from a 3-polygon WGS84 shapefile, waits for
  * LayerCreation and FieldCreation (not for the tabulation chain), checks it the way the wiki's step 8 does,
  * checks that the admin UI pages still render it, and deletes it in a finally block.
+ * The raster test does the same with a small BIL grid and no .tif, so it fails when spatial-service has no gdal
+ * (it makes the GeoTIFF and the grid with gdal_translate, gdalinfo and gdalwarp) or GeoServer refuses the file.
  * With SPATIAL_TEST_KEEP_LAYER=1 it also adds the mcp_demo_* layers and leaves them there.
  */
 import assert from "node:assert/strict";
@@ -23,6 +25,7 @@ import { createServer } from "../../src/server.ts";
 import { SpatialClient } from "../../src/spatial-client.ts";
 import { clientFor } from "../../src/stdio.ts";
 import { referenceForms, REFERENCE_VERSION } from "../../src/workflows.ts";
+import { gridValueAt, gridZip } from "../helpers/grid-fixture.ts";
 import { shapefileZip } from "../helpers/shapefile-fixture.ts";
 
 const URL_ = process.env["SPATIAL_TEST_URL"];
@@ -122,6 +125,41 @@ describe("spatial-service (real)", { skip: !URL_ && "SPATIAL_TEST_URL not set" }
         const edit = await call("spatial_update_layer", { id: layerId, classification2: "Test edited", dryRun: false, confirm: true });
         assert.equal(edit.isError, false, edit.text);
         assert.equal((await client.layer(layerId!)).classification2, "Test edited");
+      } finally {
+        if (layerId) await call("spatial_delete", { id: layerId, kind: "layer", confirm: true });
+        if (uploadId && uploadId !== layerId) await call("spatial_delete", { id: uploadId, kind: "upload", confirm: true });
+      }
+      if (layerId) assert.ok(!(await client.layers()).some((l) => String(l.id) === String(layerId)), "cleaned up");
+    });
+
+    test("add an environmental (raster) layer from a BIL grid without .tif, verify it, delete it", async () => {
+      const name = `mcp_raster_${Date.now()}`;
+      const dir = mkdtempSync(join(tmpdir(), "spatial-mcp-it-"));
+      const zip = join(dir, `${name}.zip`);
+      writeFileSync(zip, gridZip(name));
+      let uploadId: string | undefined;
+      let layerId: string | undefined;
+      try {
+        const r = await call("spatial_add_layer", { path: zip, name, displayname: `MCP raster ${name.slice(11)}`, type: "Environmental", environmentalvalueunits: "m", classification1: "MCP POC", classification2: "Test", indb: false, layerWaitMinutes: TASK_TIMEOUT / 60_000, dryRun: false, confirm: true });
+        uploadId = r.json?.uploadId ?? r.text.match(/\(upload (\d+)\)/)?.[1];
+        // without gdal the upload already fails here ("no layer files")
+        assert.equal(r.isError, false, r.text);
+        layerId = r.json.layerId;
+        assert.ok(layerId, r.text);
+        // LayerCreation reports success even when its gdal steps failed; StandardizeLayers then fails
+        assert.ok(r.json.layerTasks.every((t: { verdict: string }) => t.verdict === "success"), r.text);
+        assert.ok(r.json.tasks.every((t: { verdict: string }) => t.verdict === "success"), r.text);
+        const fieldId = r.json.fieldIds[0];
+        assert.match(fieldId, /^el/, r.text);
+
+        // GetMap is what tells the layer reached GeoServer; intersect needs a restart in 3.1.0 (see above),
+        // but when it answers, the value has to be the one in the grid.
+        const lat = 40.05, lng = -4.25;
+        const v = await call("spatial_verify_layer", { layerId, fieldId, lat, lng });
+        const failed = v.json.checks.filter((c: { ok: boolean; check: string; detail: unknown }) => !c.ok && !(c.check.startsWith("intersect") && /restart spatial-service/.test(String(c.detail))));
+        assert.deepEqual(failed, [], JSON.stringify(v.json.checks, null, 1));
+        const hit = v.json.checks.find((c: { check: string }) => c.check.startsWith("intersect"));
+        if (hit?.ok) assert.equal(Number(hit.detail[0].value), gridValueAt(lat, lng), JSON.stringify(hit.detail));
       } finally {
         if (layerId) await call("spatial_delete", { id: layerId, kind: "layer", confirm: true });
         if (uploadId && uploadId !== layerId) await call("spatial_delete", { id: uploadId, kind: "upload", confirm: true });
